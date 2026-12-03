@@ -108,9 +108,15 @@ func connectToBastion(bastion *Bastion) (*ssh.Client, error) {
 		conn.Close()
 		var negErr *ssh.AlgorithmNegotiationError
 		if errors.As(err, &negErr) && negErr.What == "key exchange" {
-			return nil, fmt.Errorf("bastion %s does not support post-quantum key exchange %s (OpenSSH 9.9 or later has it): %w", bastion.Name, ssh.KeyExchangeMLKEM768X25519, err)
+			if bastion.WeakKex != "" {
+				return nil, fmt.Errorf("bastion %s supports neither %s nor weak_kex %s: %w", bastion.Name, ssh.KeyExchangeMLKEM768X25519, bastion.WeakKex, err)
+			}
+			return nil, fmt.Errorf("bastion %s does not support post-quantum key exchange %s (OpenSSH 9.9 or later has it; weak_kex in the config allows a weaker one): %w", bastion.Name, ssh.KeyExchangeMLKEM768X25519, err)
 		}
 		return nil, fmt.Errorf("failed to establish SSH connection to bastion %s: %w", bastion.Name, err)
+	}
+	if kex := sshConn.(ssh.AlgorithmsConnMetadata).Algorithms().KeyExchange; kex != ssh.KeyExchangeMLKEM768X25519 {
+		log.Printf("Warning: bastion %s uses weak key exchange %s, allowed by weak_kex; upgrade its sshd to OpenSSH 9.9 or later", bastion.Name, kex)
 	}
 
 	// Handle server-sent global requests (e.g., keepalive@openssh.com)
@@ -132,14 +138,23 @@ func connectToBastion(bastion *Bastion) (*ssh.Client, error) {
 	return client, nil
 }
 
-// bastionKeyExchanges lists the only key exchange mews offers to a
-// bastion: the hybrid of ML-KEM-768 and X25519, whose shared secret
-// stays secure if either part does. It needs OpenSSH 9.9 or later.
-var bastionKeyExchanges = []string{ssh.KeyExchangeMLKEM768X25519}
+// bastionKeyExchanges returns the key exchanges mews offers to a
+// bastion, in order of preference. First is the hybrid of ML-KEM-768
+// and X25519, whose shared secret stays secure if either part does.
+// It needs OpenSSH 9.9 or later. The bastion's weak_kex, if set, comes
+// second, so that an upgraded sshd gets ML-KEM with no change to the
+// config.
+func bastionKeyExchanges(bastion *Bastion) []string {
+	kex := []string{ssh.KeyExchangeMLKEM768X25519}
+	if bastion.WeakKex != "" {
+		kex = append(kex, bastion.WeakKex)
+	}
+	return kex
+}
 
 func bastionClientConfig(bastion *Bastion, auth ssh.AuthMethod) *ssh.ClientConfig {
 	return &ssh.ClientConfig{
-		Config:            ssh.Config{KeyExchanges: bastionKeyExchanges},
+		Config:            ssh.Config{KeyExchanges: bastionKeyExchanges(bastion)},
 		User:              bastion.User,
 		Auth:              []ssh.AuthMethod{auth},
 		HostKeyCallback:   verifyHostKeyFingerprint(bastion),

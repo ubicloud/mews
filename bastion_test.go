@@ -300,9 +300,10 @@ func TestAgentSocketPrecedence(t *testing.T) {
 	})
 }
 
-// TestBastionClientConfigRequiresPQKex checks that mews completes the
-// SSH handshake only with a server that offers ML-KEM key exchange.
-func TestBastionClientConfigRequiresPQKex(t *testing.T) {
+// TestBastionClientConfigKex checks that mews completes the SSH
+// handshake with a server that offers ML-KEM, and with any other server
+// only through the bastion's weak_kex.
+func TestBastionClientConfigKex(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -311,24 +312,30 @@ func TestBastionClientConfigRequiresPQKex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bastion := &Bastion{
-		Name:        "test-bastion",
-		User:        "tunneluser",
-		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
-	}
 
+	mlkem, curve := ssh.KeyExchangeMLKEM768X25519, ssh.KeyExchangeCurve25519
 	tests := []struct {
 		name      string
+		weakKex   string
 		serverKex []string
-		wantErr   bool
+		wantKex   string // "" for a failed handshake
 	}{
-		{"server offers ML-KEM", []string{ssh.KeyExchangeMLKEM768X25519}, false},
-		{"server offers ML-KEM among others", []string{ssh.KeyExchangeCurve25519, ssh.KeyExchangeMLKEM768X25519}, false},
-		{"server offers only curve25519", []string{ssh.KeyExchangeCurve25519}, true},
-		{"server offers only classical", []string{ssh.KeyExchangeCurve25519, ssh.KeyExchangeECDHP256, ssh.KeyExchangeDH14SHA256}, true},
+		{"server offers ML-KEM", "", []string{mlkem}, mlkem},
+		{"server offers ML-KEM among others", "", []string{curve, mlkem}, mlkem},
+		{"server offers only curve25519", "", []string{curve}, ""},
+		{"server offers only classical", "", []string{curve, ssh.KeyExchangeECDHP256, ssh.KeyExchangeDH14SHA256}, ""},
+		{"weak_kex with server offering ML-KEM", curve, []string{curve, mlkem}, mlkem},
+		{"weak_kex with server offering only it", curve, []string{curve}, curve},
+		{"weak_kex with server offering neither", curve, []string{ssh.KeyExchangeECDHP256}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			bastion := &Bastion{
+				Name:        "test-bastion",
+				User:        "tunneluser",
+				Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
+				WeakKex:     tt.weakKex,
+			}
 			serverConfig := &ssh.ServerConfig{NoClientAuth: true}
 			serverConfig.KeyExchanges = tt.serverKex
 			serverConfig.AddHostKey(signer)
@@ -358,10 +365,10 @@ func TestBastionClientConfigRequiresPQKex(t *testing.T) {
 			defer clientConn.Close()
 			auth := ssh.PasswordCallback(func() (string, error) { return "", nil })
 			c, _, _, err := ssh.NewClientConn(clientConn, l.Addr().String(), bastionClientConfig(bastion, auth))
-			if tt.wantErr {
+			if tt.wantKex == "" {
 				if err == nil {
 					c.Close()
-					t.Fatal("handshake succeeded, want failure without ML-KEM")
+					t.Fatal("handshake succeeded, want key exchange failure")
 				}
 				var negErr *ssh.AlgorithmNegotiationError
 				if !errors.As(err, &negErr) || negErr.What != "key exchange" {
@@ -372,7 +379,10 @@ func TestBastionClientConfigRequiresPQKex(t *testing.T) {
 			if err != nil {
 				t.Fatalf("handshake failed: %v", err)
 			}
-			c.Close()
+			defer c.Close()
+			if got := c.(ssh.AlgorithmsConnMetadata).Algorithms().KeyExchange; got != tt.wantKex {
+				t.Fatalf("negotiated %s, want %s", got, tt.wantKex)
+			}
 		})
 	}
 }

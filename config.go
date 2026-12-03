@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"slices"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
 
@@ -33,7 +35,15 @@ type Bastion struct {
 	// How mews carries dials over this bastion. One of "direct-tcpip"
 	// or "funpipe". Defaults to "direct-tcpip" when unset. See Protocol.
 	Protocol Protocol `yaml:"protocol,omitempty"`
+	// A key exchange that mews offers to this bastion after
+	// mlkem768x25519-sha256, for an sshd older than OpenSSH 9.9. Only
+	// "curve25519-sha256" is accepted. When unset, mews offers ML-KEM
+	// alone.
+	WeakKex string `yaml:"weak_kex,omitempty"`
 }
+
+// weakKexAllowed lists the values that a bastion's weak_kex may take.
+var weakKexAllowed = []string{ssh.KeyExchangeCurve25519}
 
 type Config struct {
 	BastionSets map[string][]Bastion `yaml:"bastions"`
@@ -89,6 +99,10 @@ func LoadConfig(filename string) (*Config, error) {
 			default:
 				return nil, fmt.Errorf("bastion set %s, bastion %s: unknown protocol %q (expected %q or %q)",
 					setName, bastions[i].Name, bastions[i].Protocol, ProtocolDirectTCPIP, ProtocolFunpipe)
+			}
+			if w := bastions[i].WeakKex; w != "" && !slices.Contains(weakKexAllowed, w) {
+				return nil, fmt.Errorf("bastion set %s, bastion %s: weak_kex %q is not accepted (accepted: %s)",
+					setName, bastions[i].Name, w, strings.Join(weakKexAllowed, ", "))
 			}
 		}
 		// Shuffle bastions once for random load distribution

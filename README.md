@@ -118,6 +118,18 @@ ssh -v -o KexAlgorithms=mlkem768x25519-sha256 tunneluser@bastion-a.example.com t
   grep -E 'kex: algorithm|no matching key exchange'
 ```
 
+For a bastion with an older sshd, `weak_kex` names a weaker key
+exchange for mews to offer after ML-KEM. Only `curve25519-sha256` is
+accepted. mews logs a warning each time it connects with it, and gets
+ML-KEM once the bastion is upgraded, with no change to the config:
+
+```yaml
+    - name: "old-bastion"
+      host: "old-bastion.example.com"
+      fingerprint: "SHA256:..."
+      weak_kex: "curve25519-sha256"
+```
+
 ### Discovering TLS Certificate Fingerprints
 
 ```bash

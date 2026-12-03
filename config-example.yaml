@@ -19,12 +19,17 @@ bastions:
       user: "admin"
       fingerprint: "SHA256:2345678901bcdef02345678901bcdef02345678901bcdef02345678901bcdef0"
       protocol: "direct-tcpip"
+    # This bastion's sshd is older than OpenSSH 9.9 and lacks
+    # mlkem768x25519-sha256, so weak_kex lets mews fall back to a weaker
+    # key exchange, with a warning each time it does. Remove the line once
+    # the bastion is upgraded.
     - name: "bastion-c"
       host: "bastion-c.dc1.example.com"
       port: "22"
       user: "admin"
       fingerprint: "SHA256:3456789012cdef013456789012cdef013456789012cdef013456789012cdef01"
       protocol: "direct-tcpip"
+      weak_kex: "curve25519-sha256"
 
   # Datacenter 2 bastions, funpipe protocol: the bastion's sshd ForceCommand
   # runs the funpipe server, and mews multiplexes all dials over one session.

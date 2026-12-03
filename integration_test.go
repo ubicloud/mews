@@ -217,14 +217,18 @@ func TestIntegrationOpenSSHKex(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	classical := "curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha256"
 	tests := []struct {
 		name          string
 		kexAlgorithms string
-		wantErr       bool
+		weakKex       string
+		wantKex       string // "" for a refused connection
 	}{
-		{"OpenSSH default kex", "", false},
-		{"sshd offers only ML-KEM", ssh.KeyExchangeMLKEM768X25519, false},
-		{"sshd offers only classical kex", "curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha256", true},
+		{"OpenSSH default kex", "", "", ssh.KeyExchangeMLKEM768X25519},
+		{"sshd offers only ML-KEM", ssh.KeyExchangeMLKEM768X25519, "", ssh.KeyExchangeMLKEM768X25519},
+		{"sshd offers only classical kex", classical, "", ""},
+		{"weak_kex with OpenSSH default kex", "", ssh.KeyExchangeCurve25519, ssh.KeyExchangeMLKEM768X25519},
+		{"weak_kex with classical kex", classical, ssh.KeyExchangeCurve25519, ssh.KeyExchangeCurve25519},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -245,9 +249,10 @@ func TestIntegrationOpenSSHKex(t *testing.T) {
 				Port:        port,
 				User:        u.Username,
 				Fingerprint: fingerprint,
+				WeakKex:     tt.weakKex,
 			}
 			client, err := connectToBastion(bastion)
-			if tt.wantErr {
+			if tt.wantKex == "" {
 				if err == nil {
 					client.Close()
 					t.Fatal("connected to sshd without ML-KEM, want failure")
@@ -263,7 +268,7 @@ func TestIntegrationOpenSSHKex(t *testing.T) {
 			defer client.Close()
 
 			// sshd logs the negotiated kex at LogLevel DEBUG1.
-			want := "kex: algorithm: " + ssh.KeyExchangeMLKEM768X25519
+			want := "kex: algorithm: " + tt.wantKex
 			if !strings.Contains(sshdLog.String(), want) {
 				t.Fatalf("sshd log does not contain %q", want)
 			}

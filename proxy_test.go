@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -397,6 +398,47 @@ upstreams:
 	}
 	if len(cfg.Upstreams) != 1 || cfg.Upstreams[0].Local != "bmc1.localhost" {
 		t.Errorf("Expected 1 upstream with .localhost appended")
+	}
+}
+
+func TestLoadConfig_WeakKex(t *testing.T) {
+	tests := []struct {
+		weakKex string
+		wantErr bool
+	}{
+		{"", false},
+		{"curve25519-sha256", false},
+		{"ecdh-sha2-nistp256", true},
+		{"diffie-hellman-group14-sha1", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.weakKex, func(t *testing.T) {
+			configYAML := `
+bastions:
+  dc1:
+    - name: "bastion-a"
+      host: "bastion-a.example.com"
+      fingerprint: "abc123"
+      weak_kex: "` + tt.weakKex + `"
+`
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(configYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(path)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "weak_kex") {
+					t.Fatalf("LoadConfig error = %v, want weak_kex error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if got := cfg.BastionSets["dc1"][0].WeakKex; got != tt.weakKex {
+				t.Fatalf("WeakKex = %q, want %q", got, tt.weakKex)
+			}
+		})
 	}
 }
 
