@@ -12,10 +12,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - name: Set up tools
+        uses: jdx/mise-action@v5
       - name: Verify dependencies
         run: go mod verify
       - name: Check formatting
