@@ -1,2 +1,5 @@
 [tools]
 go = "1.27.4"
+# The integration test needs an sshd that supports
+# mlkem768x25519-sha256, which OpenSSH has from 9.9 on.
+"conda:openssh" = "10.6p2"

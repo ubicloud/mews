@@ -68,9 +68,15 @@ go install
 
 ## Development
 
+`mise install` installs the Go and OpenSSH versions pinned in
+`mise.toml`. The integration test starts OpenSSH's sshd from `PATH`,
+and skips if sshd is missing or older than 9.9. In CI, where the `CI`
+environment variable is set, it fails instead. Run the tests under
+mise, or in a shell with mise activated, so that they find mise's sshd.
+
 ```bash
 # Run tests
-go test ./...
+mise exec -- go test ./...
 
 # Run tests with coverage
 go test ./... -cover
