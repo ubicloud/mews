@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -109,7 +110,7 @@ func (s *testSSHServer) handleConnection(netConn net.Conn) {
 			continue
 		}
 
-		addr := fmt.Sprintf("%s:%d", payload.Host, payload.Port)
+		addr := net.JoinHostPort(payload.Host, strconv.FormatUint(uint64(payload.Port), 10))
 		targetConn, err := net.Dial("tcp", addr)
 		if err != nil {
 			channel.Close()
