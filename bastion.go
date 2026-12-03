@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -95,13 +96,7 @@ func connectToBastion(bastion *Bastion) (*ssh.Client, error) {
 	}
 
 	addr := net.JoinHostPort(bastion.Host, bastion.Port)
-	config := &ssh.ClientConfig{
-		User:              bastion.User,
-		Auth:              []ssh.AuthMethod{ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers)},
-		HostKeyCallback:   verifyHostKeyFingerprint(bastion),
-		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
-		Timeout:           10 * time.Second,
-	}
+	config := bastionClientConfig(bastion, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
 
 	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
 	if err != nil {
@@ -111,6 +106,10 @@ func connectToBastion(bastion *Bastion) (*ssh.Client, error) {
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
 	if err != nil {
 		conn.Close()
+		var negErr *ssh.AlgorithmNegotiationError
+		if errors.As(err, &negErr) && negErr.What == "key exchange" {
+			return nil, fmt.Errorf("bastion %s does not support post-quantum key exchange %s (OpenSSH 9.9 or later has it): %w", bastion.Name, ssh.KeyExchangeMLKEM768X25519, err)
+		}
 		return nil, fmt.Errorf("failed to establish SSH connection to bastion %s: %w", bastion.Name, err)
 	}
 
@@ -131,6 +130,22 @@ func connectToBastion(bastion *Bastion) (*ssh.Client, error) {
 	client := ssh.NewClient(sshConn, chans, nil)
 	log.Printf("Connected to bastion %s (%s) - host key verified", bastion.Name, addr)
 	return client, nil
+}
+
+// bastionKeyExchanges lists the only key exchange mews offers to a
+// bastion: the hybrid of ML-KEM-768 and X25519, whose shared secret
+// stays secure if either part does. It needs OpenSSH 9.9 or later.
+var bastionKeyExchanges = []string{ssh.KeyExchangeMLKEM768X25519}
+
+func bastionClientConfig(bastion *Bastion, auth ssh.AuthMethod) *ssh.ClientConfig {
+	return &ssh.ClientConfig{
+		Config:            ssh.Config{KeyExchanges: bastionKeyExchanges},
+		User:              bastion.User,
+		Auth:              []ssh.AuthMethod{auth},
+		HostKeyCallback:   verifyHostKeyFingerprint(bastion),
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		Timeout:           10 * time.Second,
+	}
 }
 
 func verifyHostKeyFingerprint(bastion *Bastion) ssh.HostKeyCallback {

@@ -1,9 +1,15 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestGetAgentSocket(t *testing.T) {
@@ -292,4 +298,81 @@ func TestAgentSocketPrecedence(t *testing.T) {
 			t.Errorf("getAgentSocket() = %q, want %q (-agent flag should override .ssh/config)", got, "/tmp/flag-override.sock")
 		}
 	})
+}
+
+// TestBastionClientConfigRequiresPQKex checks that mews completes the
+// SSH handshake only with a server that offers ML-KEM key exchange.
+func TestBastionClientConfigRequiresPQKex(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bastion := &Bastion{
+		Name:        "test-bastion",
+		User:        "tunneluser",
+		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
+	}
+
+	tests := []struct {
+		name      string
+		serverKex []string
+		wantErr   bool
+	}{
+		{"server offers ML-KEM", []string{ssh.KeyExchangeMLKEM768X25519}, false},
+		{"server offers ML-KEM among others", []string{ssh.KeyExchangeCurve25519, ssh.KeyExchangeMLKEM768X25519}, false},
+		{"server offers only curve25519", []string{ssh.KeyExchangeCurve25519}, true},
+		{"server offers only classical", []string{ssh.KeyExchangeCurve25519, ssh.KeyExchangeECDHP256, ssh.KeyExchangeDH14SHA256}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+			serverConfig.KeyExchanges = tt.serverKex
+			serverConfig.AddHostKey(signer)
+
+			// Use TCP rather than net.Pipe. Both SSH sides write their
+			// version line first, which would deadlock on an unbuffered pipe.
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			go func() {
+				serverConn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				defer serverConn.Close()
+				if c, _, _, err := ssh.NewServerConn(serverConn, serverConfig); err == nil {
+					c.Close()
+				}
+			}()
+
+			clientConn, err := net.Dial("tcp", l.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clientConn.Close()
+			auth := ssh.PasswordCallback(func() (string, error) { return "", nil })
+			c, _, _, err := ssh.NewClientConn(clientConn, l.Addr().String(), bastionClientConfig(bastion, auth))
+			if tt.wantErr {
+				if err == nil {
+					c.Close()
+					t.Fatal("handshake succeeded, want failure without ML-KEM")
+				}
+				var negErr *ssh.AlgorithmNegotiationError
+				if !errors.As(err, &negErr) || negErr.What != "key exchange" {
+					t.Fatalf("error = %v, want key exchange failure", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("handshake failed: %v", err)
+			}
+			c.Close()
+		})
+	}
 }

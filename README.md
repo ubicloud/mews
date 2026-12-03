@@ -100,6 +100,18 @@ ssh-keyscan -t ed25519 bastion-a.example.com 2>/dev/null | \
   ssh-keygen -lf - | awk '{print $2}'
 ```
 
+### Bastion Requirements
+
+`mews` uses only the hybrid post-quantum key exchange
+`mlkem768x25519-sha256` with a bastion. The bastion's sshd must be
+OpenSSH 9.9 or later, with `mlkem768x25519-sha256` in `KexAlgorithms`
+(it is in the default list). To check a bastion:
+
+```bash
+ssh -v -o KexAlgorithms=mlkem768x25519-sha256 tunneluser@bastion-a.example.com true 2>&1 |
+  grep -E 'kex: algorithm|no matching key exchange'
+```
+
 ### Discovering TLS Certificate Fingerprints
 
 ```bash
