@@ -64,10 +64,23 @@ func (bc *Connection) Connect() error {
 		return fmt.Errorf("no bastions available in set %s", bc.setName)
 	}
 
-	bastion := &bc.bastions[bc.currentIndex]
-	client, err := connectToBastion(bastion)
-	if err != nil {
+	// Try each bastion of the set once, from the current one on, and keep the first that answers. A set holds a
+	// door's IPv4 and IPv6 addresses, and a laptop without an IPv6 route must not be held to an IPv6 door that the
+	// shuffle happened to put first.
+	var bastion *Bastion
+	var client *ssh.Client
+	var err error
+	for i := 0; i < len(bc.bastions); i++ {
+		idx := (bc.currentIndex + i) % len(bc.bastions)
+		bastion = &bc.bastions[idx]
+		client, err = connectToBastion(bastion)
+		if err == nil {
+			bc.currentIndex = idx
+			break
+		}
 		log.Printf("Failed to connect to bastion %s in set %s: %v", bastion.Name, bc.setName, err)
+	}
+	if err != nil {
 		return err
 	}
 
